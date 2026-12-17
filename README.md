@@ -1,61 +1,52 @@
-# Calllab
+# Calllab / speechtotext
 
 Каркас для самостоятельных экспериментов:
 
-- транскрибация (WhisperX)
-- диаризация (pyannote через WhisperX)
+- транскрибация (**faster-whisper**)
+- диаризация (**pyannote**)
 - разбиение по ролям (manager / customer)
 - опциональный анализ через Ollama
 - FastAPI: файл на вход → JSON на выход
 
-Модели **не хранятся в git** — скачиваются с Hugging Face при первом запуске.
+Модели **не хранятся в git** — скачиваются при первом запуске (Whisper + Hugging Face).
 
 ## Структура
 
 ```
-calllab/
+speechtotext/
   app/           # код
-  audio/         # положите сюда тестовый .wav (не коммитится)
+  audio/         # тестовый .wav (не коммитится)
   out/           # результаты прогонов
   run.py         # CLI
   requirements.txt
   .env.example
 ```
 
-## 1. GitHub
+## Ubuntu (CPU) — быстрый старт
+
+Подойдёт обычный системный `python3` (3.10–3.13). Отдельный Python 3.11 **не нужен**.
 
 ```bash
-cd calllab
-cp .env.example .env
-# в .env пропишите HF_TOKEN и HF_HOME
+cd ~/Документы/speechtotext   # или куда склонировали
 
-git add .
-git commit -m "Initial calllab scaffold"
-git branch -M main
-git remote add origin https://github.com/<YOU>/calllab.git
-git push -u origin main
-```
-
-Не коммитьте `.env` и аудиозаписи с персональными данными.
-
-## 2. Ubuntu (CPU)
-
-```bash
 sudo apt update
-sudo apt install -y python3 python3-venv python3-pip ffmpeg git
+sudo apt install -y python3-venv python3-pip python3-dev ffmpeg git
 
-git clone https://github.com/<YOU>/calllab.git
-cd calllab
-
+# пересоздать окружение
+deactivate 2>/dev/null
+rm -rf venv
 python3 -m venv venv
 source venv/bin/activate
-pip install -U pip
 
-# CPU-сборка torch (важно без GPU)
+python --version
+which pip
+# pip должен быть .../speechtotext/venv/bin/pip
+
+pip install -U pip
 pip install torch torchaudio --index-url https://download.pytorch.org/whl/cpu
 pip install -r requirements.txt
 
-cp .env.example .env
+cp -n .env.example .env
 nano .env
 ```
 
@@ -63,46 +54,52 @@ nano .env
 
 ```env
 HF_TOKEN=hf_...
-HF_HOME=/home/<YOU>/whisperx-models
+HF_HOME=/home/ВАШ_ЮЗЕР/whisper-models
 WHISPER_MODEL=small
 DEVICE=cpu
 COMPUTE_TYPE=int8
+LANGUAGE=ru
 ```
 
-На Hugging Face примите лицензии:
+Лицензии Hugging Face (обязательно):
 
 - https://huggingface.co/pyannote/speaker-diarization-3.1
 - https://huggingface.co/pyannote/segmentation-3.0
 
-Положите тестовый файл:
+Аудио:
 
 ```bash
 mkdir -p audio
-cp /path/to/call.wav audio/
+cp /path/to/audio.wav audio/audio.wav
 ```
 
-## 3. CLI
-
-Один прогон:
+Запуск:
 
 ```bash
 source venv/bin/activate
-python run.py -f audio/call.wav -m small
+python run.py -f audio/audio.wav -m small
 ```
 
-Сравнение моделей на одном файле:
+Сравнение моделей:
 
 ```bash
-python run.py -f audio/call.wav --compare small medium large-v3
+python run.py -f audio/audio.wav --compare small medium
 ```
 
-С анализом Ollama (нужен установленный Ollama + модель):
+## FastAPI
 
 ```bash
-python run.py -f audio/call.wav -m small --analyze
+source venv/bin/activate
+uvicorn app.api:app --host 0.0.0.0 --port 8000
 ```
 
-Результаты: `out/<имя_файла>__<модель>/`
+- Docs: http://127.0.0.1:8000/docs
+- `POST /process` + файл
+- `GET /jobs/{id}`
+
+## Результаты
+
+`out/<имя_файла>__<модель>/`:
 
 - `transcription.json`
 - `diarization.json`
@@ -111,36 +108,8 @@ python run.py -f audio/call.wav -m small --analyze
 - `analysis.json` (если `--analyze`)
 - `result.json`
 
-## 4. FastAPI
-
-```bash
-source venv/bin/activate
-uvicorn app.api:app --host 0.0.0.0 --port 8000
-```
-
-Документация: http://127.0.0.1:8000/docs
-
-Пример:
-
-```bash
-curl -F "file=@audio/call.wav" -F "model=small" -F "analyze=false" \
-  http://127.0.0.1:8000/process
-
-curl http://127.0.0.1:8000/jobs/<job_id>
-```
-
-## Что сравнивать
-
-| Модель | Время | Качество текста | Спикеры | Роли |
-|--------|-------|-----------------|---------|------|
-| small | | | | |
-| medium | | | | |
-| large-v3 | | | | |
-
-На CPU начинайте с `small` / `medium`. `large-v3` будет заметно дольше.
-
 ## Замечания
 
-- `SPEAKER_00/01` — анонимные метки; роли назначает эвристика в `app/roles.py`
-- для звонков Битрикс направление можно передать `--direction inbound|outbound` или оставить автоопределение по имени файла
+- `SPEAKER_00/01` — анонимные метки; роли в `app/roles.py`
+- направление звонка: `--direction inbound|outbound` или по имени файла
 - это учебный каркас, не production

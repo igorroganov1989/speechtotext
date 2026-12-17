@@ -2,10 +2,17 @@ from __future__ import annotations
 
 from typing import Any
 
-import whisperx
-from whisperx.diarize import DiarizationPipeline
+import librosa
+import torch
+from pyannote.audio import Pipeline
 
 from app.config import DEVICE, HF_TOKEN
+
+
+def _overlap(start1: float, end1: float, start2: float, end2: float) -> float:
+    left = max(start1, start2)
+    right = min(end1, end2)
+    return max(0.0, right - left)
 
 
 def diarize_and_assign(
@@ -17,7 +24,10 @@ def diarize_and_assign(
     device: str | None = None,
     hf_token: str | None = None,
 ) -> dict[str, Any]:
-    """Run pyannote via WhisperX and attach speaker labels to segments."""
+    """
+    Diarization via pyannote, then assign SPEAKER labels to Whisper segments
+    by maximum time overlap (same approach as mentor batch script).
+    """
     device = device or DEVICE
     hf_token = (hf_token or HF_TOKEN).strip()
 
@@ -26,51 +36,54 @@ def diarize_and_assign(
             "HF_TOKEN is missing. Set it in .env and accept pyannote licenses on Hugging Face."
         )
 
-    audio = whisperx.load_audio(audio_path)
-    diarize_model = DiarizationPipeline(token=hf_token, device=device)
-    diarize_segments = diarize_model(
-        audio,
+    pipeline = Pipeline.from_pretrained(
+        "pyannote/speaker-diarization-3.1",
+        token=hf_token,
+    )
+    pipeline.to(torch.device(device))
+
+    audio, sample_rate = librosa.load(audio_path, sr=16000, mono=True)
+    waveform = torch.from_numpy(audio).unsqueeze(0)
+
+    diarization = pipeline(
+        {"waveform": waveform, "sample_rate": sample_rate},
         min_speakers=min_speakers,
         max_speakers=max_speakers,
     )
 
-    raw = transcription.get("raw") or {
-        "segments": transcription.get("segments", []),
-    }
-    aligned = whisperx.assign_word_speakers(diarize_segments, raw)
+    # Newer pyannote may return DiarizeOutput with .speaker_diarization
+    annotation = getattr(diarization, "speaker_diarization", diarization)
 
     speakers_raw: list[dict[str, Any]] = []
-    # diarize_segments may be Annotation-like or DataFrame depending on whisperx version
-    try:
-        for turn, _, speaker in diarize_segments.itertracks(yield_label=True):
-            speakers_raw.append(
-                {
-                    "speaker": speaker,
-                    "start": float(turn.start),
-                    "end": float(turn.end),
-                }
-            )
-    except Exception:
-        try:
-            for _, row in diarize_segments.iterrows():
-                speakers_raw.append(
-                    {
-                        "speaker": str(row.get("speaker", "UNKNOWN")),
-                        "start": float(row["start"]),
-                        "end": float(row["end"]),
-                    }
-                )
-        except Exception:
-            speakers_raw = []
+    for turn, _, speaker in annotation.itertracks(yield_label=True):
+        speakers_raw.append(
+            {
+                "speaker": speaker,
+                "start": float(turn.start),
+                "end": float(turn.end),
+            }
+        )
 
-    conversation = []
-    for seg in aligned.get("segments", []):
+    conversation: list[dict[str, Any]] = []
+    for segment in transcription.get("segments", []):
+        scores: dict[str, float] = {}
+        for sp in speakers_raw:
+            ov = _overlap(
+                float(segment["start"]),
+                float(segment["end"]),
+                float(sp["start"]),
+                float(sp["end"]),
+            )
+            if ov > 0:
+                scores[sp["speaker"]] = scores.get(sp["speaker"], 0.0) + ov
+
+        speaker = max(scores, key=scores.get) if scores else "UNKNOWN"
         conversation.append(
             {
-                "start": float(seg["start"]),
-                "end": float(seg["end"]),
-                "speaker": seg.get("speaker", "UNKNOWN"),
-                "text": str(seg.get("text", "")).strip(),
+                "start": float(segment["start"]),
+                "end": float(segment["end"]),
+                "speaker": speaker,
+                "text": str(segment.get("text", "")).strip(),
             }
         )
 
