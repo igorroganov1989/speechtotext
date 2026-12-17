@@ -1,0 +1,13 @@
+# Web API
+fastapi>=0.115.0
+uvicorn[standard]>=0.32.0
+python-multipart>=0.0.12
+python-dotenv>=1.0.1
+
+# ASR + diarization (CPU)
+# IMPORTANT: install torch CPU BEFORE this file (see README):
+#   pip install torch torchaudio --index-url https://download.pytorch.org/whl/cpu
+whisperx
+
+# Optional LLM analysis via local Ollama
+ollama>=0.4.0

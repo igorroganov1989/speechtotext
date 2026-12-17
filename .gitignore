@@ -1,0 +1,28 @@
+# secrets
+.env
+
+# python
+venv/
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+
+# models / caches
+.cache/
+whisperx-models/
+
+# runtime data
+audio/*
+!audio/.gitkeep
+out/*
+!out/.gitkeep
+uploads/
+
+# os / ide
+.DS_Store
+.idea/
+.vscode/
+*.log
